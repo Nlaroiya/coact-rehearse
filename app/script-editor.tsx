@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_CHARS, MAX_PDF_BYTES, MAX_PDF_LABEL } from "@/lib/limits";
+import { DEMO_SCRIPT } from "@/lib/demo";
 import { ScriptSchema, type Line, type Script } from "@/lib/script-schema";
 import Rehearsal from "./rehearsal";
 
@@ -34,7 +35,7 @@ function loadSaved(): Saved {
 const noSubscribe = () => () => {};
 export default function ScriptEditor() {
   const inBrowser = useSyncExternalStore(noSubscribe, () => true, () => false);
-  if (!inBrowser) return <p className="text-zinc-500">Loading…</p>;
+  if (!inBrowser) return <div className="shimmer h-40" aria-label="Loading" />;
   return <Editor />;
 }
 
@@ -43,6 +44,8 @@ function Editor() {
   const [parsing, setParsing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rehearsing, setRehearsing] = useState(false);
+  const [editing, setEditing] = useState(false); // show the line editor instead of the screenplay view
+  const [dragging, setDragging] = useState(false);
   // The chosen PDF lives only in memory; files can't be saved to localStorage.
   const [pdf, setPdf] = useState<File | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -142,11 +145,21 @@ function Editor() {
   const tooLong = source.length > MAX_CHARS;
 
   return (
-    <div className="flex flex-col gap-6">
-      <section className="flex flex-col gap-2">
-        <label htmlFor="source" className="font-medium">
-          Paste your sides
-        </label>
+    <div className="flex flex-col gap-8">
+      <section className="card fade-in flex flex-col gap-4 p-5">
+        <div className="flex items-baseline justify-between">
+          <label htmlFor="source" className="text-lg font-semibold tracking-tight">
+            Your sides
+          </label>
+          {!script && !source && (
+            <button
+              onClick={() => setState({ source: "", script: DEMO_SCRIPT, warnings: [] })}
+              className="text-sm text-accent underline-offset-4 hover:underline"
+            >
+              Try a sample scene
+            </button>
+          )}
+        </div>
         <textarea
           id="source"
           value={source}
@@ -154,12 +167,29 @@ function Editor() {
           rows={10}
           disabled={pdf !== null}
           placeholder="INT. COFFEE SHOP - DAY..."
-          className="rounded border border-zinc-300 p-3 font-mono text-sm disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-900"
+          className="input script-text p-4 text-sm leading-relaxed disabled:opacity-40"
         />
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <label htmlFor="pdf" className="text-zinc-600 dark:text-zinc-400">
-            Or upload a PDF (up to {MAX_PDF_LABEL}):
-          </label>
+        {/* Drop a PDF here, or click to choose one. The visible box is the label of the real file input. */}
+        <label
+          htmlFor="pdf"
+          onDragOver={(e) => {
+            e.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragging(false);
+            if (!parsing) choosePdf(e.dataTransfer.files?.[0]);
+          }}
+          className={`flex cursor-pointer flex-col items-center gap-1 rounded-xl border border-dashed px-4 py-6 text-center text-sm transition-colors ${
+            dragging ? "border-accent bg-accent/5" : "border-line hover:border-muted"
+          }`}
+        >
+          <span className="text-foreground">
+            {pdf ? `${pdf.name} (${formatMB(pdf.size)})` : "Drop a PDF here, or click to choose one"}
+          </span>
+          <span className="text-xs text-muted">Up to {MAX_PDF_LABEL}</span>
           <input
             id="pdf"
             ref={fileInput}
@@ -167,42 +197,45 @@ function Editor() {
             accept=".pdf,application/pdf"
             disabled={parsing}
             onChange={(e) => choosePdf(e.target.files?.[0])}
-            className="text-sm file:mr-2 file:rounded file:border file:border-zinc-300 file:bg-transparent file:px-3 file:py-1 dark:file:border-zinc-700"
+            className="sr-only"
           />
-          {pdf && (
-            <button onClick={clearPdf} disabled={parsing} className="text-red-600 disabled:opacity-50">
-              Remove PDF
-            </button>
-          )}
-        </div>
-        <div className="flex items-center gap-3">
+        </label>
+        <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={handleParse}
             disabled={parsing || (pdf === null && (source.trim() === "" || tooLong))}
-            className="rounded bg-black px-4 py-2 font-medium text-white disabled:opacity-50 dark:bg-zinc-50 dark:text-black"
+            className="btn btn-primary"
           >
             {parsing ? "Parsing..." : pdf ? "Parse PDF" : "Parse"}
           </button>
-          <button
-            onClick={startOver}
-            disabled={parsing}
-            className="rounded border border-zinc-300 px-4 py-2 disabled:opacity-50 dark:border-zinc-700"
-          >
+          {pdf && (
+            <button onClick={clearPdf} disabled={parsing} className="btn btn-ghost">
+              Remove PDF
+            </button>
+          )}
+          <button onClick={startOver} disabled={parsing} className="btn btn-ghost">
             Start over
           </button>
-          <span className={`ml-auto text-sm ${tooLong && !pdf ? "text-red-600" : "text-zinc-500"}`}>
-            {pdf
-              ? `${pdf.name} (${formatMB(pdf.size)})`
-              : `${source.length.toLocaleString()} / ${MAX_CHARS.toLocaleString()}`}
-          </span>
+          {!pdf && (
+            <span className={`ml-auto text-xs tabular-nums ${tooLong ? "text-recording" : "text-muted"}`}>
+              {source.length.toLocaleString()} / {MAX_CHARS.toLocaleString()}
+            </span>
+          )}
         </div>
+        {parsing && (
+          <div className="flex flex-col gap-2" aria-label="Reading your script">
+            <div className="shimmer h-4 w-3/4" />
+            <div className="shimmer h-4 w-1/2" />
+            <div className="shimmer h-4 w-2/3" />
+          </div>
+        )}
         {error && (
-          <p role="alert" className="rounded bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+          <p role="alert" className="rounded-lg border border-recording/40 bg-recording/10 p-3 text-sm text-recording">
             {error}
           </p>
         )}
         {warnings.length > 0 && (
-          <ul className="rounded bg-amber-50 p-3 text-sm text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+          <ul className="rounded-lg border border-accent/30 bg-accent/10 p-3 text-sm text-accent">
             {warnings.map((w) => (
               <li key={w}>{w}</li>
             ))}
@@ -212,79 +245,92 @@ function Editor() {
 
       {script && (
         <>
-          <section>
-            <h2 className="mb-2 font-medium">Characters</h2>
-            <div className="flex flex-wrap gap-2">
-              {script.characters.map((name) => (
-                <span key={name} className="rounded-full bg-zinc-200 px-3 py-1 text-sm dark:bg-zinc-800">
-                  {name}
-                </span>
-              ))}
-            </div>
-          </section>
-
           <Rehearsal script={script} pdfName={pdf?.name ?? null} onRehearsingChange={setRehearsing} />
 
           {/* Hidden while rehearsing, so lines can't change mid-scene. */}
-          <section className={`flex flex-col gap-3 ${rehearsing ? "hidden" : ""}`}>
-            <h2 className="font-medium">Lines ({script.lines.length})</h2>
-            {script.lines.map((line, i) => (
-              <div
-                key={i}
-                className="flex flex-col gap-2 rounded border border-zinc-200 p-3 dark:border-zinc-800"
-              >
-                <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="w-6 text-zinc-400">{i + 1}</span>
-                  <select
-                    aria-label="Line type"
-                    value={line.type}
-                    onChange={(e) => changeType(i, e.target.value as Line["type"])}
-                    className="rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
-                  >
-                    <option value="dialogue">Dialogue</option>
-                    <option value="direction">Direction</option>
-                  </select>
-                  {line.type === "dialogue" && (
-                    <>
-                      <select
-                        aria-label="Speaker"
-                        value={line.speaker ?? ""}
-                        onChange={(e) => updateLine(i, { speaker: e.target.value })}
-                        className="rounded border border-zinc-300 px-2 py-1 font-semibold dark:border-zinc-700 dark:bg-zinc-900"
-                      >
-                        {script.characters.map((name) => (
-                          <option key={name} value={name}>
-                            {name}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        aria-label="Parenthetical"
-                        value={line.parenthetical ?? ""}
-                        onChange={(e) => updateLine(i, { parenthetical: e.target.value || null })}
-                        placeholder="(parenthetical)"
-                        className="w-40 rounded border border-zinc-300 px-2 py-1 italic dark:border-zinc-700 dark:bg-zinc-900"
-                      />
-                    </>
-                  )}
-                  <button
-                    onClick={() => deleteLine(i)}
-                    className="ml-auto rounded px-2 py-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950"
-                  >
-                    Delete
-                  </button>
+          <section className={`flex flex-col gap-4 ${rehearsing ? "hidden" : ""}`}>
+            <div className="flex items-baseline justify-between">
+              <h2 className="text-lg font-semibold tracking-tight">
+                The scene <span className="text-sm font-normal text-muted">{script.lines.length} lines</span>
+              </h2>
+              <button onClick={() => setEditing(!editing)} className="btn btn-ghost px-4 py-1.5">
+                {editing ? "Done editing" : "Edit lines"}
+              </button>
+            </div>
+
+            {!editing && (
+              <ol className="card script-text flex flex-col gap-5 px-6 py-8 text-[15px] leading-relaxed sm:px-12" data-testid="script-view">
+                {script.lines.map((line, i) =>
+                  line.type === "direction" ? (
+                    <li key={i} className="italic text-muted">
+                      {line.text}
+                    </li>
+                  ) : (
+                    <li key={i} className="flex flex-col items-center text-center">
+                      <span className="text-sm font-bold uppercase tracking-widest">{line.speaker}</span>
+                      {line.parenthetical && <span className="text-muted">({line.parenthetical})</span>}
+                      <span className="mt-1 max-w-md text-left">{line.text}</span>
+                    </li>
+                  ),
+                )}
+              </ol>
+            )}
+
+            {editing &&
+              script.lines.map((line, i) => (
+                <div key={i} className="card flex flex-col gap-2 p-3">
+                  <div className="flex flex-wrap items-center gap-2 text-sm">
+                    <span className="w-6 text-muted">{i + 1}</span>
+                    <select
+                      aria-label="Line type"
+                      value={line.type}
+                      onChange={(e) => changeType(i, e.target.value as Line["type"])}
+                      className="input py-1"
+                    >
+                      <option value="dialogue">Dialogue</option>
+                      <option value="direction">Direction</option>
+                    </select>
+                    {line.type === "dialogue" && (
+                      <>
+                        <select
+                          aria-label="Speaker"
+                          value={line.speaker ?? ""}
+                          onChange={(e) => updateLine(i, { speaker: e.target.value })}
+                          className="input py-1 font-semibold"
+                        >
+                          {script.characters.map((name) => (
+                            <option key={name} value={name}>
+                              {name}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          aria-label="Parenthetical"
+                          value={line.parenthetical ?? ""}
+                          onChange={(e) => updateLine(i, { parenthetical: e.target.value || null })}
+                          placeholder="(parenthetical)"
+                          className="input w-40 py-1 italic"
+                        />
+                      </>
+                    )}
+                    <button
+                      onClick={() => deleteLine(i)}
+                      className="ml-auto rounded-full px-3 py-1 text-recording hover:bg-recording/10"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                  <textarea
+                    aria-label="Line text"
+                    value={line.text}
+                    onChange={(e) => updateLine(i, { text: e.target.value })}
+                    rows={1}
+                    className={`script-text field-sizing-content rounded-lg border border-transparent bg-transparent p-1 hover:border-line ${
+                      line.type === "direction" ? "italic text-muted" : ""
+                    }`}
+                  />
                 </div>
-                <textarea
-                  aria-label="Line text"
-                  value={line.text}
-                  onChange={(e) => updateLine(i, { text: e.target.value })}
-                  rows={1}
-                  className={`field-sizing-content rounded border border-transparent p-1 hover:border-zinc-300 dark:hover:border-zinc-700 ${
-                    line.type === "direction" ? "italic text-zinc-500" : ""
-                  }`}
-                />
-              </div>
-            ))}
+              ))}
           </section>
         </>
       )}

@@ -10,25 +10,25 @@ const noSubscribe = () => () => {};
 export default function DemoWorkspace() {
   const inBrowser = useSyncExternalStore(noSubscribe, () => true, () => false);
   const [rehearsing, setRehearsing] = useState(false);
-  if (!inBrowser) return <p className="text-zinc-500">Loading…</p>;
+  if (!inBrowser) return <div className="shimmer h-40" aria-label="Loading" />;
 
   return (
-    <div className="flex flex-col gap-6">
-      <div data-testid="demo-banner" className="rounded border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-950 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-100">
-        <p className="font-medium">Demo mode</p>
-        <p className="mt-1">
+    <div className="flex flex-col gap-8">
+      <div data-testid="demo-banner" className="card fade-in border-accent/30 bg-accent/5 p-5 text-sm leading-relaxed">
+        <p className="font-semibold text-accent">Demo mode</p>
+        <p className="mt-1 text-foreground/90">
           This short scene, &ldquo;Study Room&rdquo;, is already loaded with AI voices. Pick your role, press{" "}
           <strong>Start</strong>, and read your lines out loud: the AI reads the other part and moves on when you
           finish (or tap Next line / press Space). Recordings stay on your device.
         </p>
-        <p className="mt-2">
+        <p className="mt-2 text-muted">
           Want to use Coact Rehearse with your own audition sides?{" "}
           <a
             href={CONTACT_URL}
             target="_blank"
             rel="noopener noreferrer"
             data-testid="contact-link"
-            className="font-medium underline underline-offset-2"
+            className="font-medium text-accent underline underline-offset-4"
           >
             Get in touch on LinkedIn
           </a>
@@ -36,34 +36,25 @@ export default function DemoWorkspace() {
         </p>
       </div>
 
-      <section>
-        <h2 className="mb-2 font-medium">Characters</h2>
-        <div className="flex flex-wrap gap-2">
-          {DEMO_SCRIPT.characters.map((name) => (
-            <span key={name} className="rounded-full bg-zinc-200 px-3 py-1 text-sm dark:bg-zinc-800">
-              {name}
-            </span>
-          ))}
-        </div>
-      </section>
-
       <Rehearsal script={DEMO_SCRIPT} pdfName={null} demo onRehearsingChange={setRehearsing} />
 
       {/* The scene, read-only (hidden while rehearsing, which shows its own copy). */}
-      <section className={`flex flex-col gap-2 ${rehearsing ? "hidden" : ""}`}>
-        <h2 className="font-medium">The scene</h2>
-        <ol className="flex flex-col gap-2" data-testid="demo-scene">
-          {DEMO_SCRIPT.lines.map((line, i) => (
-            <li key={i} className={`rounded p-2 ${line.type === "direction" ? "italic text-zinc-500" : ""}`}>
-              {line.type === "dialogue" && (
-                <div className="text-sm font-semibold">
-                  {line.speaker}
-                  {line.parenthetical && <span className="font-normal italic"> ({line.parenthetical})</span>}
-                </div>
-              )}
-              {line.text}
-            </li>
-          ))}
+      <section className={`flex flex-col gap-4 ${rehearsing ? "hidden" : ""}`}>
+        <h2 className="text-lg font-semibold tracking-tight">The scene</h2>
+        <ol className="card script-text flex flex-col gap-5 px-6 py-8 text-[15px] leading-relaxed sm:px-12" data-testid="demo-scene">
+          {DEMO_SCRIPT.lines.map((line, i) =>
+            line.type === "direction" ? (
+              <li key={i} className="italic text-muted">
+                {line.text}
+              </li>
+            ) : (
+              <li key={i} className="flex flex-col items-center text-center">
+                <span className="text-sm font-bold uppercase tracking-widest">{line.speaker}</span>
+                {line.parenthetical && <span className="text-muted">({line.parenthetical})</span>}
+                <span className="mt-1 max-w-md text-left">{line.text}</span>
+              </li>
+            ),
+          )}
         </ol>
       </section>
     </div>

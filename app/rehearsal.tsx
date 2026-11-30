@@ -133,8 +133,71 @@ const isPortraitPhone = () => window.matchMedia(PORTRAIT_PHONE).matches;
 // Any touch screen (phone or tablet, either way up): no space bar, so we say "tap" instead.
 const isTouchScreen = () => window.matchMedia("(pointer: coarse)").matches;
 const noSubscribe = () => () => {};
+// Wrapped so the linter knows this is only called from event handlers, never during render.
+const nowMs = () => performance.now();
 // Add ?debug to the address to see what the mic hears (for testing on a real phone).
 const isDebug = () => new URLSearchParams(window.location.search).has("debug");
+
+// Colored initial circles for the cast list. The color comes from the name, so it never changes.
+const AVATAR_HUES = [28, 160, 210, 280, 340, 90];
+function Avatar({ name }: { name: string }) {
+  const hue = AVATAR_HUES[[...name].reduce((sum, c) => sum + c.charCodeAt(0), 0) % AVATAR_HUES.length];
+  return (
+    <span
+      aria-hidden
+      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-sm font-semibold"
+      style={{ background: `hsl(${hue} 35% 22%)`, color: `hsl(${hue} 60% 78%)` }}
+    >
+      {name.charAt(0).toUpperCase()}
+    </span>
+  );
+}
+
+// Counts up while a take is being recorded: 0:07, 0:08...
+function ElapsedTime({ running }: { running: boolean }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const started = performance.now();
+    const timer = setInterval(() => setSeconds(Math.floor((performance.now() - started) / 1000)), 500);
+    return () => clearInterval(timer);
+  }, [running]);
+  return <span className="tabular-nums">{`${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`}</span>;
+}
+
+// A label, a slider and its value, used in the settings panel.
+function Slider({ label, value, shown, testId, disabled, ...range }: {
+  label: string;
+  value: number;
+  shown: string;
+  testId: string;
+  disabled?: boolean;
+  min: number;
+  max: number;
+  step: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className={`flex flex-col gap-2 text-sm ${disabled ? "opacity-40" : ""}`}>
+      <span className="flex justify-between text-muted">
+        {label}
+        <span data-testid={testId} className="tabular-nums text-foreground">
+          {shown}
+        </span>
+      </span>
+      <input
+        type="range"
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        value={value}
+        disabled={disabled}
+        onChange={(e) => range.onChange(Number(e.target.value))}
+        className="w-full"
+      />
+    </label>
+  );
+}
 
 export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = false }: Props) {
   const portraitPhone = useSyncExternalStore(subscribePortrait, isPortraitPhone, () => false);
@@ -355,7 +418,7 @@ export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = 
     thresholdRef.current = null;
     setThreshold(null);
     detector.current = null;
-    countdownStarted.current = performance.now();
+    countdownStarted.current = nowMs();
     setCountdown(3);
     dispatch({ type: "START", stops: sceneStops(script.lines, me) });
   }
@@ -645,7 +708,6 @@ export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = 
     }
   }, [position]);
 
-  const costars = Object.keys(casting);
 
   function statusText(): string {
     if (run.phase === "countdown") {
@@ -660,135 +722,80 @@ export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = 
     return `Your line. Hearing you… (${ends} ends your line)`;
   }
 
-  return (
-    <section className="flex flex-col gap-4 rounded border border-zinc-200 p-4 dark:border-zinc-800">
-      <h2 className="font-medium">Rehearse</h2>
+  // The teleprompter shows the line before, the current line, and the line after.
+  const prevLine = position !== null && position > 0 ? script.lines[position - 1] : null;
+  const nextLine = position !== null && position < script.lines.length - 1 ? script.lines[position + 1] : null;
 
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
-        <label className="flex items-center gap-2">
-          I&apos;m playing
-          <select
-            value={me}
-            disabled={generating || rehearsing}
-            onChange={(e) => setSaved({ me: e.target.value, casting })}
-            className="rounded border border-zinc-300 px-2 py-1 font-semibold dark:border-zinc-700 dark:bg-zinc-900"
-          >
-            {script.characters.map((name) => (
-              <option key={name}>{name}</option>
-            ))}
-          </select>
-        </label>
-        {costars.map((name) => (
-          <label key={name} className="flex items-center gap-2">
-            {name}
-            <select
-              aria-label={`Voice for ${name}`}
-              value={casting[name]}
-              disabled={generating || rehearsing || demo}
-              onChange={(e) => setSaved({ me, casting: { ...casting, [name]: e.target.value } })}
-              className="rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
-            >
-              {VOICES.map((v) => (
-                <option key={v.id} value={v.id}>
-                  {v.name} ({v.description.toLowerCase()})
-                </option>
-              ))}
-            </select>
-          </label>
-        ))}
+  const settingsPanel = (
+    <details className="card group px-5 py-3" data-testid="settings">
+      <summary className="flex cursor-pointer list-none items-center justify-between text-sm font-medium">
+        Settings
+        <span aria-hidden className="text-muted transition-transform group-open:rotate-90">›</span>
+      </summary>
+      {/* Playback only: changing the speed or pickup never regenerates audio or uses credits. */}
+      <div className="mt-4 grid gap-5 sm:grid-cols-2">
+        <Slider
+          label="Costar speed"
+          value={settings.speed}
+          shown={`${settings.speed.toFixed(2)}×`}
+          testId="speed-value"
+          min={SPEED.min}
+          max={SPEED.max}
+          step={SPEED.step}
+          onChange={(v) => setSettings({ ...settings, speed: clampSpeed(v) })}
+        />
+        <Slider
+          label="Cue pickup"
+          value={settings.pickup}
+          shown={`${settings.pickup.toFixed(1)}s`}
+          testId="pickup-value"
+          min={PICKUP.min}
+          max={PICKUP.max}
+          step={PICKUP.step}
+          onChange={(v) => setSettings({ ...settings, pickup: clampPickup(v) })}
+        />
+        <Slider
+          label="Silence threshold"
+          value={settings.silence}
+          shown={`${settings.silence.toFixed(1)}s`}
+          testId="silence-value"
+          disabled={!settings.handsFree}
+          min={SILENCE.min}
+          max={SILENCE.max}
+          step={SILENCE.step}
+          onChange={(v) => setSettings({ ...settings, silence: clampSilence(v) })}
+        />
+        {/* The reader's playback volume is also how loud they are in the tape; it applies mid-scene. */}
+        <Slider
+          label="Reader volume"
+          value={settings.readerVolume}
+          shown={`${Math.round(settings.readerVolume * 100)}%`}
+          testId="reader-volume-value"
+          min={READER_VOLUME.min}
+          max={READER_VOLUME.max}
+          step={READER_VOLUME.step}
+          onChange={(v) => setSettings({ ...settings, readerVolume: clampReaderVolume(v) })}
+        />
       </div>
-
-      {/* Playback only: changing these never regenerates audio or uses credits. */}
-      <div className="flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
-        <label className="flex items-center gap-2">
-          Costar speed
-          <input
-            type="range"
-            min={SPEED.min}
-            max={SPEED.max}
-            step={SPEED.step}
-            value={settings.speed}
-            onChange={(e) => setSettings({ ...settings, speed: clampSpeed(Number(e.target.value)) })}
-            className="w-32 accent-black dark:accent-zinc-50"
-          />
-          <span data-testid="speed-value" className="w-12 tabular-nums">
-            {settings.speed.toFixed(2)}×
-          </span>
-        </label>
-        <label className="flex items-center gap-2">
-          Cue pickup
-          <input
-            type="range"
-            min={PICKUP.min}
-            max={PICKUP.max}
-            step={PICKUP.step}
-            value={settings.pickup}
-            onChange={(e) => setSettings({ ...settings, pickup: clampPickup(Number(e.target.value)) })}
-            className="w-32 accent-black dark:accent-zinc-50"
-          />
-          <span data-testid="pickup-value" className="w-10 tabular-nums">
-            {settings.pickup.toFixed(1)}s
-          </span>
-        </label>
-      </div>
-
-      {/* Hands-free: the mic notices when my line ends. Space always works too. */}
-      <div className="flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
+      <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-3 text-sm">
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
             checked={settings.handsFree}
             disabled={rehearsing}
             onChange={(e) => setSettings({ ...settings, handsFree: e.target.checked })}
-            className="accent-black dark:accent-zinc-50"
           />
           Hands-free
         </label>
-        <label className={`flex items-center gap-2 ${settings.handsFree ? "" : "opacity-40"}`}>
-          Silence threshold
-          <input
-            type="range"
-            min={SILENCE.min}
-            max={SILENCE.max}
-            step={SILENCE.step}
-            value={settings.silence}
-            disabled={!settings.handsFree}
-            onChange={(e) => setSettings({ ...settings, silence: clampSilence(Number(e.target.value)) })}
-            className="w-32 accent-black dark:accent-zinc-50"
-          />
-          <span data-testid="silence-value" className="w-10 tabular-nums">
-            {settings.silence.toFixed(1)}s
-          </span>
-        </label>
-      </div>
-
-      {/* Recording the take. Volumes apply immediately, even mid-scene. */}
-      <div className="flex flex-wrap items-center gap-x-8 gap-y-2 text-sm">
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
             checked={settings.record}
             disabled={rehearsing}
             onChange={(e) => setSettings({ ...settings, record: e.target.checked })}
-            className="accent-black dark:accent-zinc-50"
           />
           Record take
         </label>
-        <label className="flex items-center gap-2">
-            Reader volume
-            <input
-              type="range"
-              min={READER_VOLUME.min}
-              max={READER_VOLUME.max}
-              step={READER_VOLUME.step}
-              value={settings.readerVolume}
-              onChange={(e) => setSettings({ ...settings, readerVolume: clampReaderVolume(Number(e.target.value)) })}
-              className="w-32 accent-black dark:accent-zinc-50"
-            />
-            <span data-testid="reader-volume-value" className="w-10 tabular-nums">
-              {Math.round(settings.readerVolume * 100)}%
-            </span>
-          </label>
         <label className={`flex items-center gap-2 ${settings.record ? "" : "opacity-40"} ${demo ? "hidden" : ""}`}>
           Scene name
           <input
@@ -803,24 +810,93 @@ export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = 
                 // Storage blocked; the name just won't survive a refresh.
               }
             }}
-            className="w-48 rounded border border-zinc-300 px-2 py-1 dark:border-zinc-700 dark:bg-zinc-900"
+            className="input w-48 py-1"
           />
         </label>
       </div>
+    </details>
+  );
+
+  return (
+    <section className="flex flex-col gap-4">
+      {!rehearsing && (
+        <>
+          <div className="flex items-baseline justify-between">
+            <h2 className="text-lg font-semibold tracking-tight">Cast</h2>
+            <span className="text-xs text-muted">Pick your part. The AI reads the rest.</span>
+          </div>
+
+          <div className="card divide-y divide-line">
+            {script.characters.map((name) => {
+              const mine = name === me;
+              return (
+                <div key={name} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <Avatar name={name} />
+                  <span className="font-medium">{name}</span>
+                  {mine && <span className="pill pill-gold">You</span>}
+                  <div className="ml-auto flex items-center gap-2 text-sm">
+                    {mine ? (
+                      <span className="text-muted">Your part</span>
+                    ) : (
+                      <select
+                        aria-label={`Voice for ${name}`}
+                        value={casting[name]}
+                        disabled={generating || rehearsing || demo}
+                        onChange={(e) => setSaved({ me, casting: { ...casting, [name]: e.target.value } })}
+                        className="input py-1"
+                      >
+                        {VOICES.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {v.name} ({v.description.toLowerCase()})
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    {!mine && (
+                      <button
+                        onClick={() => setSaved({ me: name, casting })}
+                        disabled={generating || rehearsing}
+                        className="btn btn-ghost px-3 py-1 text-xs"
+                      >
+                        Play this part
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          {/* Kept as a real labelled control, for keyboards and screen readers. */}
+          <label className="sr-only">
+            I&apos;m playing
+            <select
+              value={me}
+              disabled={generating || rehearsing}
+              onChange={(e) => setSaved({ me: e.target.value, casting })}
+            >
+              {script.characters.map((name) => (
+                <option key={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+        </>
+      )}
+
+      {settingsPanel}
 
       {!rehearsing && (
-        <p data-testid="speakers-tip" className="text-sm text-zinc-600 dark:text-zinc-400">
+        <p data-testid="speakers-tip" className="text-sm text-muted">
           Tip: Keep the reader quieter than your voice. Device volume around 50%.
         </p>
       )}
       {settings.record && portraitPhone && run.phase !== "costarPlaying" && !myTurn && (
-        <p data-testid="landscape-tip" className="rounded bg-sky-50 p-3 text-sm text-sky-900 dark:bg-sky-950 dark:text-sky-100">
+        <p data-testid="landscape-tip" className="card border-accent/30 p-3 text-sm text-accent">
           Turn your phone sideways for a landscape (horizontal) self-tape. Casting usually expects it.
         </p>
       )}
 
       {askToTurn && !rehearsing && (
-        <div data-testid="turn-prompt" className="flex flex-col gap-3 rounded border border-sky-300 bg-sky-50 p-3 text-sm text-sky-950 dark:border-sky-800 dark:bg-sky-950 dark:text-sky-100">
+        <div data-testid="turn-prompt" className="card flex flex-col gap-3 border-accent/30 p-4 text-sm">
           <p>
             <strong>{portraitPhone ? "Turn your phone sideways first," : "Great, now tap Start."}</strong>{" "}
             {portraitPhone
@@ -833,7 +909,7 @@ export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = 
                 setAskToTurn(false);
                 void startRehearsal();
               }}
-              className="self-start rounded border border-sky-400 px-3 py-1.5 font-medium"
+              className="btn btn-ghost self-start"
             >
               Record upright anyway
             </button>
@@ -842,27 +918,25 @@ export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = 
       )}
 
       {micProblem && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded bg-amber-50 p-3 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+        <div role="alert" className="card flex flex-wrap items-center gap-3 border-accent/30 p-4 text-sm">
           <span data-testid="mic-problem">{MIC_MESSAGES[micProblem]}</span>
           {settings.record ? (
-            <button onClick={startWithoutRecording} className="rounded border border-amber-400 px-3 py-1 font-medium">
+            <button onClick={startWithoutRecording} className="btn btn-ghost">
               Rehearse without recording
             </button>
           ) : (
-            <button onClick={startWithoutHandsFree} className="rounded border border-amber-400 px-3 py-1 font-medium">
+            <button onClick={startWithoutHandsFree} className="btn btn-ghost">
               Rehearse without hands-free
             </button>
           )}
         </div>
       )}
 
-      {take && !rehearsing && (
-        <TakeReview take={take} onRetake={requestStart} onDiscard={discardTake} />
-      )}
+      {take && !rehearsing && <TakeReview take={take} onRetake={requestStart} onDiscard={discardTake} />}
 
       {!rehearsing && !take && (
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <p data-testid="audio-summary" className="text-zinc-600 dark:text-zinc-400">
+        <div className="card flex flex-wrap items-center gap-3 p-4 text-sm">
+          <p data-testid="audio-summary" className="text-muted">
             {jobs.length === 0
               ? "No costar lines to voice."
               : needed.length === 0
@@ -876,126 +950,136 @@ export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = 
               <span className="font-medium">
                 Generating {Math.min(progress.done + 1, progress.total)} of {progress.total}…
               </span>
-              <button onClick={() => (stopGenerating.current = true)} className="rounded border border-zinc-300 px-3 py-1 dark:border-zinc-700">
+              <button onClick={() => (stopGenerating.current = true)} className="btn btn-ghost px-4 py-1.5">
                 Stop
               </button>
             </>
           ) : (
-            needed.length > 0 && !demo && (
-              <button
-                onClick={prepare}
-                className="rounded bg-black px-4 py-2 font-medium text-white dark:bg-zinc-50 dark:text-black"
-              >
+            needed.length > 0 &&
+            !demo && (
+              <button onClick={prepare} className="btn btn-ghost">
                 Prepare scene
               </button>
             )
           )}
-          <button
-            onClick={requestStart}
-            disabled={generating || needed.length > 0}
-            className="rounded bg-emerald-600 px-4 py-2 font-medium text-white disabled:opacity-40"
-          >
+          <button onClick={requestStart} disabled={generating || needed.length > 0} className="btn btn-primary ml-auto px-8">
             Start
           </button>
+          {generating && (
+            <div className="basis-full h-0.5 overflow-hidden rounded-full bg-line" aria-hidden>
+              <div
+                className="h-full bg-accent transition-[width] duration-300"
+                style={{ width: `${(progress.done / Math.max(progress.total, 1)) * 100}%` }}
+              />
+            </div>
+          )}
         </div>
       )}
 
       {error && (
-        <p role="alert" className="rounded bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-300">
+        <p role="alert" className="rounded-lg border border-recording/40 bg-recording/10 p-3 text-sm text-recording">
           {error}
         </p>
       )}
-      {finished && !rehearsing && <p className="text-sm text-emerald-700 dark:text-emerald-400">Scene complete.</p>}
+      {finished && !rehearsing && <p className="text-sm text-success">Scene complete.</p>}
 
       {rehearsing && (
         <>
-          <div className="sticky top-0 z-10 flex flex-wrap items-center gap-3 bg-white py-2 text-sm dark:bg-black">
-            <span className="font-medium" data-testid="run-status" data-phase={run.phase} data-armed={run.armed}>
-              {statusText()}
-            </span>
-            <button
-              onClick={(e) => {
-                e.currentTarget.blur();
-                endMyLineByKey();
-              }}
-              disabled={!myTurn}
-              className="ml-auto rounded bg-black px-4 py-1.5 font-medium text-white disabled:opacity-40 dark:bg-zinc-50 dark:text-black"
-            >
-              Next
-            </button>
-            <button onClick={stopRehearsal} className="rounded border border-red-300 px-4 py-1.5 text-red-600">
-              Stop
-            </button>
+          <div className="flex flex-col items-center gap-3">
+            {recordingOn && (
+              <div className="relative w-full max-w-md overflow-hidden rounded-2xl border border-line bg-black">
+                {/* Mirrored on screen only (like a mirror); the recording itself is not mirrored. */}
+                <video
+                  ref={(el) => {
+                    if (el && el.srcObject !== preview) el.srcObject = preview;
+                  }}
+                  autoPlay
+                  muted
+                  playsInline
+                  data-testid="camera-preview"
+                  className="aspect-video w-full -scale-x-100"
+                />
+                <span
+                  className="absolute left-3 top-3 flex items-center gap-2 rounded-full bg-black/60 px-3 py-1 text-xs"
+                  data-testid="recording-status"
+                >
+                  {tapeFormatLabel ? (
+                    <>
+                      <span className="rec-dot h-2 w-2 rounded-full bg-recording" />
+                      REC · <ElapsedTime running />
+                      <span className="sr-only">Recording: {tapeFormatLabel}</span>
+                    </>
+                  ) : (
+                    "Camera ready. Recording starts after the countdown."
+                  )}
+                </span>
+              </div>
+            )}
             {micOn && (
-              <div className="basis-full">
+              <div className="w-full max-w-md">
                 <MicMeter level={level} threshold={threshold} active={myTurn && run.armed && threshold !== null} />
                 {debug && (
-                  <pre data-testid="mic-debug" className="mt-1 whitespace-pre-wrap break-all text-[11px] leading-tight text-zinc-500">
+                  <pre data-testid="mic-debug" className="mt-1 whitespace-pre-wrap break-all text-[11px] leading-tight text-muted">
                     {debugText || "debug: waiting for the mic…"}
                   </pre>
                 )}
               </div>
             )}
           </div>
-          {recordingOn && (
-            <div className="flex flex-col gap-1">
-              {/* Mirrored on screen only (like a mirror); the recording itself is not mirrored. */}
-              <video
-                ref={(el) => {
-                  if (el && el.srcObject !== preview) el.srcObject = preview;
-                }}
-                autoPlay
-                muted
-                playsInline
-                data-testid="camera-preview"
-                className="aspect-video w-full max-w-md -scale-x-100 rounded bg-black"
-              />
-              <span className="text-xs text-red-600" data-testid="recording-status">
-                {tapeFormatLabel ? `● Recording: ${tapeFormatLabel}` : "Camera ready. Recording starts after the countdown."}
+
+          {/* The teleprompter: your line is big and in the middle, the lines around it are dimmed. */}
+          <div className="flex min-h-[46vh] flex-col items-center justify-center gap-8 px-2 pb-32 text-center">
+            {run.phase === "countdown" ? (
+              <span key={countdown} className="fade-in text-8xl font-extralight tabular-nums text-accent" aria-live="polite">
+                {countdown}
               </span>
-            </div>
-          )}
-          {/* Touch screens (either way up): a big Next button at the bottom, easy to tap off-camera. */}
-          <div
-            data-testid="phone-next-bar"
-            className="fixed inset-x-0 bottom-0 z-30 hidden border-t border-zinc-200 bg-white/95 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur pointer-coarse:block dark:border-zinc-800 dark:bg-black/95"
-          >
-            <button
-              onClick={(e) => {
-                e.currentTarget.blur();
-                endMyLineByKey();
-              }}
-              disabled={!myTurn}
-              className="w-full rounded-lg bg-black py-4 text-lg font-semibold text-white disabled:opacity-30 dark:bg-zinc-50 dark:text-black"
-            >
-              {myTurn ? "Next line" : run.phase === "countdown" ? `Starting in ${countdown}…` : `${current?.speaker ?? ""} is speaking…`}
-            </button>
-          </div>
-          <ol className="flex flex-col gap-2 pointer-coarse:pb-24">
-            {script.lines.map((line, i) => (
-              <li
-                key={i}
-                id={`rehearse-line-${i}`}
-                aria-current={i === position ? "step" : undefined}
-                className={`rounded p-2 ${
-                  i === position
-                    ? myTurn
-                      ? "bg-amber-100 ring-2 ring-amber-400 dark:bg-amber-900"
-                      : "bg-zinc-100 ring-2 ring-zinc-300 dark:bg-zinc-800"
-                    : ""
-                } ${line.type === "direction" ? "italic text-zinc-500" : ""}`}
-              >
-                {line.type === "dialogue" && (
-                  <div className="text-sm font-semibold">
-                    {line.speaker}
-                    {line.speaker === me && " (you)"}
-                    {line.parenthetical && <span className="font-normal italic"> ({line.parenthetical})</span>}
+            ) : (
+              <>
+                {prevLine && <p className="script-text max-w-xl text-sm text-muted/60">{prevLine.text}</p>}
+                {current && (
+                  <div key={position} id={`rehearse-line-${position}`} aria-current="step" className="fade-in flex max-w-2xl flex-col items-center gap-2">
+                    {current.type === "dialogue" && (
+                      <span className={`text-xs font-bold uppercase tracking-[0.25em] ${myTurn ? "text-accent" : "text-muted"}`}>
+                        {current.speaker}
+                        {current.speaker === me && " (you)"}
+                      </span>
+                    )}
+                    {current.parenthetical && <span className="text-sm italic text-muted">({current.parenthetical})</span>}
+                    <p className={`script-text text-2xl leading-snug sm:text-3xl ${myTurn ? "text-accent" : "text-foreground/90"} ${current.type === "direction" ? "italic text-muted" : ""}`}>
+                      {current.text}
+                    </p>
                   </div>
                 )}
-                {line.text}
-              </li>
-            ))}
-          </ol>
+                {nextLine && <p className="script-text max-w-xl text-sm text-muted/60">{nextLine.text}</p>}
+              </>
+            )}
+          </div>
+
+          {/* The bottom dock: status, Next and Stop. Easy to tap off-camera on a phone. */}
+          <div
+            data-testid="phone-next-bar"
+            className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-background/90 p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur"
+          >
+            <div className="mx-auto flex max-w-3xl items-center gap-3">
+              <span className="min-w-0 flex-1 truncate text-sm text-muted" data-testid="run-status" data-phase={run.phase} data-armed={run.armed}>
+                {statusText()}
+              </span>
+              <button
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  endMyLineByKey();
+                }}
+                disabled={!myTurn}
+                className="btn btn-primary px-6 py-3"
+              >
+                {touchScreen ? "Next line" : "Next"}
+                {!touchScreen && <kbd className="rounded bg-black/15 px-1.5 text-[11px] font-normal">Space</kbd>}
+              </button>
+              <button onClick={stopRehearsal} className="btn btn-danger py-3">
+                Stop
+              </button>
+            </div>
+          </div>
         </>
       )}
     </section>
