@@ -57,6 +57,13 @@ export default function DemoWorkspace() {
           )}
         </ol>
       </section>
+
+      {/* A quiet way back to the full app for the owner (visitors land in the demo). */}
+      <footer className={`pb-2 pt-4 text-center text-xs text-muted ${rehearsing ? "hidden" : ""}`}>
+        <a href="/login" data-testid="owner-sign-in" className="underline-offset-2 hover:underline">
+          Owner sign in
+        </a>
+      </footer>
     </div>
   );
 }

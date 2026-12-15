@@ -837,6 +837,11 @@ export default function Rehearsal({ script, pdfName, onRehearsingChange, demo = 
                   <div className="ml-auto flex items-center gap-2 text-sm">
                     {mine ? (
                       <span className="text-muted">Your part</span>
+                    ) : demo ? (
+                      // Demo voices are fixed (only these were pre-generated), so show text, not a dropdown.
+                      <span className="text-muted" data-testid={`demo-voice-${name}`}>
+                        Voiced by {VOICES.find((v) => v.id === casting[name])?.name ?? "AI voice"}
+                      </span>
                     ) : (
                       <select
                         aria-label={`Voice for ${name}`}
