@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState } from "react";
+import { Logo } from "../logo";
 import { login } from "./actions";
 
 export default function LoginPage() {
@@ -10,10 +11,8 @@ export default function LoginPage() {
     <div className="flex flex-1 items-center justify-center px-4">
       <form action={formAction} className="card fade-in flex w-full max-w-sm flex-col gap-5 p-8">
         <div>
-          <p className="text-sm font-semibold tracking-tight">
-            Coact <span className="text-accent">Rehearse</span>
-          </p>
-          <h1 className="mt-4 text-2xl font-semibold tracking-tight">Enter passcode</h1>
+          <Logo size="lg" />
+          <h1 className="mt-6 text-2xl font-semibold tracking-tight">Enter passcode</h1>
         </div>
         <input
           type="password"

@@ -2,6 +2,7 @@ import { cookies } from "next/headers";
 import { Suspense } from "react";
 import { AUTH_COOKIE, sessionRole } from "@/lib/auth";
 import DemoWorkspace from "./demo-workspace";
+import { Logo } from "./logo";
 import ScriptEditor from "./script-editor";
 
 // The slim header: wordmark on the left, the four steps of a rehearsal on the right.
@@ -12,9 +13,7 @@ export default function Home() {
     <>
       <header className="border-b border-line/70">
         <div className="mx-auto flex w-full max-w-3xl items-center justify-between px-4 py-4">
-          <span className="text-base font-semibold tracking-tight">
-            Coact <span className="text-accent">Rehearse</span>
-          </span>
+          <Logo />
           <ol aria-label="Steps" className="hidden items-center gap-2 text-xs text-muted sm:flex">
             {STEPS.map((step, i) => (
               <li key={step} className="flex items-center gap-2">
